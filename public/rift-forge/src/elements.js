@@ -35,7 +35,15 @@ function makeElementArt({glow,poly,circle,reduced,getQuality}){
  {const c=bloodHeart.getContext('2d'),g=c.createRadialGradient(26,23,2,32,32,28);g.addColorStop(0,'#ffe2e9');g.addColorStop(.22,'#ffafc5');g.addColorStop(.45,'#e54876');g.addColorStop(.78,'#9d224e');g.addColorStop(1,'#3b152e');c.fillStyle=g;c.beginPath();c.ellipse(32,32,28,23,0,0,TAU);c.fill();}
  const plaguePetal=document.createElement('canvas');plaguePetal.width=64;plaguePetal.height=96;
  {const c=plaguePetal.getContext('2d'),g=c.createLinearGradient(32,85,28,8);g.addColorStop(0,'#371d3b');g.addColorStop(.4,'#8d3c71');g.addColorStop(.75,'#db84af');g.addColorStop(1,'#ffe0ed');c.fillStyle=g;c.strokeStyle='#f7aed3';c.lineWidth=1.2;c.beginPath();c.moveTo(32,90);c.bezierCurveTo(6,64,17,28,44,6);c.bezierCurveTo(59,39,50,65,32,90);c.fill();c.stroke();stroke(c,[[32,86],[30,57],[43,12]],'#ecadc8',1,.55);}
- function flame(c,x,y,r,t,angle=0,alpha=1){c.save();c.globalAlpha*=alpha;c.translate(x,y);c.rotate(angle);const z=r/22;c.drawImage(flameFrames[Math.floor(motion(t)*24)%12],-140*z,-52*z,192*z,104*z);c.restore();}
+ function flame(c,x,y,r,t,angle=0,alpha=1){
+  // Side flames use a negative phase offset during the first second of a run.
+  const frame=Math.floor(motion(t)*24);
+  const index=((frame%flameFrames.length)+flameFrames.length)%flameFrames.length;
+  c.save();c.globalAlpha*=alpha;c.translate(x,y);c.rotate(angle);
+  const z=r/22;
+  c.drawImage(flameFrames[index],-140*z,-52*z,192*z,104*z);
+  c.restore();
+ }
  function crystal(c,x,y,length,width,angle=0,alpha=1,violet=false){
   c.save();c.globalAlpha*=alpha;c.translate(x,y);c.rotate(angle);c.lineWidth=.8;
   poly(c,[[-length*.6,0],[-length*.16,-width],[length*.6,0],[-length*.16,width]],violet?'#7357ba':'#53afcf',violet?'#cdb7ff':'#b9f7ff');
@@ -58,7 +66,56 @@ function makeElementArt({glow,poly,circle,reduced,getQuality}){
   const points=b.trail.concat({x:b.x,y:b.y});
   for(let i=1;i<points.length;i++)stroke(c,[[points[i-1].x,points[i-1].y],[points[i].x,points[i].y]],color,width*i/points.length,.08+.2*i/points.length);
  }
- function projectile(c,b,t){
+ // Dense volleys reuse the original non-electric bodies, never a world-space trail.
+ // 48 RGBA tiles at 256 x 160 bound the pixel cache to 7.5 MiB per renderer.
+ const bodyTiles=new Map(),bodyTileLimit=48,bodyPhases=4;
+ function denseProjectile(c,b,t){
+  const rank=RF.clamp(Math.floor(b.level)||1,1,3);
+  const frame=Math.floor(motion(t+(b.age||0)*.2)*8);
+  const phase=((frame%bodyPhases)+bodyPhases)%bodyPhases;
+  const key=b.type+':'+rank+':'+getQuality()+':'+phase;
+  let tile=bodyTiles.get(key);
+  if(!tile){
+   tile=document.createElement('canvas');
+   tile.width=256;
+   tile.height=160;
+   const paint=tile.getContext('2d');
+   paint.translate(176,80);
+   // Canonical size and direction keep growth, position and rotation out of the key.
+   projectile(paint,{type:b.type,level:rank,heroLevel:1,r:6,x:0,y:0,vx:1,vy:0,age:0,generation:0},phase/8);
+   if(bodyTiles.size>=bodyTileLimit)bodyTiles.delete(bodyTiles.keys().next().value);
+   bodyTiles.set(key,tile);
+  }
+  const art=RF.spellArt(b.type,rank,b.heroLevel);
+  const baseScale=RF.spellArt(b.type,rank,1).scale;
+  const size=b.r/6*(b.generation?1.3/1.9:1)*art.scale/baseScale;
+  c.save();
+  if(full()&&b.trail?.length){
+   // One stroke follows every actual sample, including bank corners.
+   c.save();
+   c.globalAlpha*=.22;
+   c.lineCap='round';
+   c.lineJoin='round';
+   c.lineWidth=(b.type==='frost'?5:b.type==='echo'?9:3)*art.scale;
+   c.strokeStyle=colors[b.type];
+   c.beginPath();
+   c.moveTo(b.trail[0].x,b.trail[0].y);
+   for(let i=1;i<b.trail.length;i++)c.lineTo(b.trail[i].x,b.trail[i].y);
+   c.lineTo(b.x,b.y);
+   c.stroke();
+   c.restore();
+  }
+  c.translate(b.x,b.y);
+  c.rotate(Math.atan2(b.vy,b.vx));
+  c.scale(size,size);
+  c.drawImage(tile,-176,-80);
+  c.restore();
+ }
+ function projectile(c,b,t,dense=false){
+  if(dense&&b.type!=='spark'&&b.type!=='tempest'){
+   denseProjectile(c,b,t);
+   return;
+  }
   const id=b.type,color=colors[id],art=RF.spellArt(id,b.level,b.heroLevel),grade=art.grade,age=b.age||0,a=Math.atan2(b.vy,b.vx),r=b.r*(b.generation?1.3:1.9)*art.scale,tm=motion(t+age*.2);
   c.save();c.lineCap='round';
   if(full())ribbon(c,b,t,color,(id==='frost'?5:id==='echo'?9:3)*art.scale);

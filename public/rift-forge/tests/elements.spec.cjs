@@ -44,6 +44,18 @@ test('drawing and quality toggles preserve combat, RNG and collision state',asyn
  expect(expired.every(e=>e.burn<=0&&e.slow<=0)).toBe(true);
 });
 
+test('early upgraded fire and steam cores render negative flame phases safely',async({page})=>{
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));await boot(page);
+ await page.evaluate(()=>{
+  const q=window.__RIFT,R=q.RF;q.start(false);q.freeze();const s=q.state;
+  s.time=.01;s.balls=[];s.fx=[];
+  R.ball(s,'ember',2,370,350,0,-470,20);
+  R.ball(s,'steam',3,590,350,0,-470,40);
+  for(const quality of ['full','lite']){q.renderer.setQuality(quality);q.renderer.draw(s,s.time);}
+ });
+ expect(errors).toEqual([]);
+});
+
 test('reduced motion retains elemental forms and banked lightning uses real trails',async({page},info)=>{
  await page.emulateMedia({reducedMotion:'reduce'});await boot(page);await scene(page,['spark','frost','ember']);
  const data=await page.evaluate(()=>{const q=window.__RIFT,R=q.RF,s=q.state;
@@ -61,11 +73,11 @@ test('new elemental script failure provides the startup recovery button',async({
  await page.unroute('**/src/elements.js*');await page.locator('#boot-retry').click();await expect(page.locator('#start')).toBeEnabled();
 });
 
-test('record elemental travel, hit and thaw with real simulation',async({browser},info)=>{
+test('record elemental travel, hit and thaw with real simulation',async({browser,baseURL},info)=>{
  const dir=`test-results/rift-forge/${info.project.name}/element-motion`;fs.mkdirSync(dir,{recursive:true});
  const context=await browser.newContext({viewport:{width:960,height:640},recordVideo:{dir,size:{width:960,height:640}}});
  const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto('http://127.0.0.1:4187/rift-forge/?qa=1');await expect(page.locator('#start')).toBeEnabled();await page.locator('#start').click();
+ await page.goto(new URL('?qa=1',baseURL).href);await expect(page.locator('#start')).toBeEnabled();await page.locator('#start').click();
  await page.evaluate(()=>window.__RIFT.freeze());await expect(page.locator('#toast')).not.toHaveClass(/on/);await page.waitForTimeout(240);
  for(const id of ['ember','spark','frost','thorn','leech','echo','steam','tempest','plague']){
   await page.evaluate(id=>{

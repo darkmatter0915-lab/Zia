@@ -36,7 +36,7 @@ test('a blocked startup script exposes recovery and reload preserves saved progr
  expect(await page.evaluate(()=>window.__RIFT.meta.credits)).toBe(137);await page.locator('#start').tap();await expect(page.locator('#layer')).toBeHidden();
 });
 test('missing decorative floor art does not prevent combat',async({page})=>{
- await page.route('**/assets/foundry-floor-v05.webp*',r=>r.abort());await start(page);
+ await page.route('**/assets/foundry-enamel.webp*',r=>r.abort());await start(page);
  expect(await page.evaluate(()=>window.__RIFT.renderer.status.scenery)).toBe('unavailable');
  await expect.poll(()=>page.evaluate(()=>window.__RIFT.state.time)).toBeGreaterThan(.2);
 });

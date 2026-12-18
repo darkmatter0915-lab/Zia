@@ -47,7 +47,7 @@ for(const [name,width,height] of [['desktop',1440,900],['mobile-landscape',844,3
 }
 
 test('new boss atlas failures retry safely while decorative floor failure still permits play',async({page})=>{
- await page.route('**/assets/sprites/queen.webp*',r=>r.abort());await page.route('**/assets/frost-court-v09.webp*',r=>r.abort());
+ await page.route('**/assets/sprites/queen.webp*',r=>r.abort());await page.route('**/assets/frost-intaglio.webp*',r=>r.abort());
  await page.addInitScript(()=>localStorage.setItem('rift-forge.v1.meta',JSON.stringify({wins:1})));await page.goto('?qa=1');await expect(page.locator('#retry-assets')).toBeVisible();await expect(page.locator('#chapter-2')).toBeDisabled();
  await page.unroute('**/assets/sprites/queen.webp*');await page.locator('#retry-assets').click();await expect(page.locator('#chapter-2')).toBeEnabled();await page.locator('#chapter-2').click();await page.locator('#enter-chapter-2').click();await expect(page.locator('#wave')).toHaveText('王庭 1 / 6');
  expect(await page.evaluate(()=>{const q=window.__RIFT;q.freeze();return {ready:q.renderer.status.ready,floor:q.renderer.status.frostScenery,chapter:q.state.chapter};})).toEqual({ready:true,floor:'unavailable',chapter:2});

@@ -58,14 +58,14 @@ test('queen blizzards retain an open corridor in both phases and summons stay bo
 test('chapter two saves retain warnings, pounce, shield and chill while older runs remain chapter one',()=>{const s=R.create({wins:1},42,2);R.spawn(s,'icehound',400,200);R.spawn(s,'icewitch',600,200);s.shotCd=99;s.nextSpawn=99;s.enemies.at(-1).shot=0;s.chill=.8;R.step(s,1/120);const snap=R.snapshot(s);assert.deepEqual(R.snapshot(R.restore(snap)),snap);const old=R.snapshot(fresh());delete old.chapter;delete old.chill;assert.equal(R.restore(old).chapter,1);const bad={...snap,chapter:3};assert.equal(R.restore(bad),null);assert.equal(R.restore({...snap,wave:9}),null);});
 test('character migration trusts victories or saved unlocks, never kills or attempts',()=>{
   const old={v:1,credits:321,forge:3,ward:2,archive:1,runs:30,best:9999},before=JSON.stringify(old);
-  assert.deepEqual(R.metaSafe(old).unlockedCharacters,['forge']);assert.equal(R.characterUnlocked(old,'warden'),false);assert.equal(JSON.stringify(old),before);
+  assert.deepEqual(R.metaSafe(old).unlockedCharacters,['forge','storm']);assert.equal(R.characterUnlocked(old,'warden'),false);assert.equal(JSON.stringify(old),before);
   for(const reliable of [{wins:1},{chapter2Wins:1},{unlockedCharacters:['warden']}]){
-    const m=R.metaSafe({...old,...reliable});assert.deepEqual(m.unlockedCharacters,['forge','warden']);assert.equal(m.credits,321);assert.equal(m.forge,3);assert.equal(m.runs,30);
+    const m=R.metaSafe({...old,...reliable});assert.deepEqual(m.unlockedCharacters,reliable.unlockedCharacters?['forge','storm','warden']:['forge','storm','warden','briar']);assert.equal(m.credits,321);assert.equal(m.forge,3);assert.equal(m.runs,30);
     assert.equal(R.characterUnlocked(JSON.parse(JSON.stringify(m)),'warden'),true);
   }
   for(const wins of ['1',-1,NaN,Infinity])assert.equal(R.characterUnlocked({wins},'warden'),false);
-  assert.deepEqual(R.metaSafe({unlockedCharacters:['unknown','warden','warden','forge']}).unlockedCharacters,['forge','warden']);
-  assert.deepEqual(R.metaSafe({unlockedCharacters:'warden'}).unlockedCharacters,['forge']);assert.equal(R.characterUnlocked({},'toString'),false);
+  assert.deepEqual(R.metaSafe({unlockedCharacters:['unknown','warden','warden','forge']}).unlockedCharacters,['forge','storm','warden']);
+  assert.deepEqual(R.metaSafe({unlockedCharacters:'warden'}).unlockedCharacters,['forge','storm']);assert.equal(R.characterUnlocked({},'toString'),false);
 });
 test('new run character selection validates locks and keeps the original forge build',()=>{
   for(const id of ['warden','unknown','toString','constructor'])assert.equal(R.create({},42,1,id).character,'forge');
@@ -82,8 +82,8 @@ test('a chapter-two victory record unlocks both chapter entry and the frost ward
 });
 test('the final guardian unlocks the warden at settlement and permanently keeps the reward',()=>{
   const s=fresh();s.wave=9;R.beginBoss(s,'bell');R.hit(s,s.enemies[0],99999,'ember');assert.equal(s.phase,'win');
-  const m=R.settle(s,{credits:90});assert.equal(R.characterUnlocked(m,'warden'),true);assert.deepEqual(m.unlockedCharacters,['forge','warden']);assert.equal(m.wins,1);assert.equal(m.credits,90+s.earned);
-  assert.deepEqual(R.settle(s,m),m);assert.equal(R.metaSafe(JSON.parse(JSON.stringify(m))).unlockedCharacters.length,2);
+  const m=R.settle(s,{credits:90});assert.equal(R.characterUnlocked(m,'warden'),true);assert.deepEqual(m.unlockedCharacters,['forge','storm','warden','briar']);assert.equal(m.wins,1);assert.equal(m.credits,90+s.earned);
+  assert.deepEqual(R.settle(s,m),m);assert.equal(R.metaSafe(JSON.parse(JSON.stringify(m))).unlockedCharacters.length,4);
   const lost=fresh();lost.phase='lose';lost.kills=999;lost.wave=9;const failed=R.settle(lost,{});assert.equal(R.characterUnlocked(failed,'warden'),false);
   const mid=fresh();R.beginBoss(mid,'maw');R.hit(mid,mid.enemies[0],99999,'ember');assert.equal(R.characterUnlocked(R.settle(mid,{}),'warden'),false);
 });
@@ -148,4 +148,224 @@ test('save reload preserves legal pulse knockback on every boss without breaking
     s.charge=100;R.pulse(s);assert.equal(R.restore(R.snapshot(s)).enemies[0].y,R.TOP+R.BOSSES[id].r);
   }
   const old=fresh();R.spawn(old,'boss',480,150);delete old.enemies[0].bossId;old.enemies[0].y=155;assert.equal(R.restore(R.snapshot(old)).enemies[0].y,232);
+});
+
+const trial=(character='forge',seed=42)=>R.createTrial({wins:1},seed,character);
+const boss=s=>s.enemies.find(e=>e.kind==='boss'&&!e.dead);
+const clearTrialBoss=s=>R.hit(s,boss(s),99999,'ember');
+const directBall=(type='thorn',extra={})=>({type,level:1,power:20,banks:0,generation:0,split:false,x:480,y:250,vx:0,vy:-470,...extra});
+
+test('storm is available immediately while briar requires a reliable victory or explicit unlock',()=>{
+  assert.equal(R.characterUnlocked({},'storm'),true);assert.equal(R.characterUnlocked({},'briar'),false);
+  assert.equal(R.create({},1,1,'storm').character,'storm');assert.equal(R.create({},1,1,'briar').character,'forge');
+  for(const meta of [{wins:1},{chapter2Wins:1},{unlockedCharacters:['briar']}]){
+    assert.equal(R.characterUnlocked(meta,'briar'),true);
+    assert.deepEqual(R.create(meta,1,1,'briar').loadout,[{id:'thorn',level:1},{id:'leech',level:1}]);
+  }
+  assert.equal(R.characterUnlocked({runs:200,best:999,trialWins:5},'briar'),false);
+  assert.deepEqual(R.create({},1,1,'storm').loadout,[{id:'spark',level:1},{id:'echo',level:1}]);
+});
+
+test('storm bank damage is multiplicative and each primary projectile charges only once',()=>{
+  const s=trial('storm'),e=boss(s);s.charge=0;s.passives.bank=2;
+  const straight=directBall('frost');R.impact(s,straight,e);assert.equal(s.damage.frost,20);assert.equal(s.charge,0);
+  const banked=directBall('frost',{banks:2});R.impact(s,banked,e);
+  assert.equal(s.damage.frost,20+20*(1+2*.18*2)*1.25);assert.equal(s.charge,2);assert.equal(banked.stormCharged,true);
+  R.impact(s,banked,e);assert.equal(s.charge,2);
+  R.impact(s,directBall('frost',{banks:3,generation:1}),e);assert.equal(s.charge,2);
+  s.charge=99;R.impact(s,directBall('frost',{banks:1}),e);assert.equal(s.charge,100);
+  const forge=trial('forge');R.impact(forge,directBall('frost',{banks:1}),boss(forge));assert.equal(forge.damage.frost,20);
+});
+
+test('storm charged projectiles survive save reload without refunding energy',()=>{
+  const s=trial('storm');s.charge=0;R.ball(s,'frost',1,480,250,0,-470,20);s.balls[0].banks=1;
+  R.impact(s,s.balls[0],boss(s));const copy=R.restore(R.snapshot(s));assert.ok(copy);assert.equal(copy.balls[0].stormCharged,true);
+  R.impact(copy,copy.balls[0],boss(copy));assert.equal(copy.charge,2);
+  const malformed=R.snapshot(s);malformed.balls[0].stormCharged='true';assert.equal(R.restore(malformed),null);
+});
+
+test('briar requires poison before the hit and shares one healing cooldown across all projectiles',()=>{
+  const s=trial('briar'),e=boss(s);s.hp=50;s.charge=0;
+  R.impact(s,directBall(),e);assert.equal(s.hp,50);assert.equal(s.charge,0);assert.equal(e.poison,4);
+  R.impact(s,directBall('frost'),e);assert.equal(s.hp,50.6);assert.equal(s.charge,1);assert.equal(s.traitCd,.3);
+  for(let i=0;i<20;i++)R.impact(s,directBall('frost',{generation:1}),e);
+  assert.equal(s.hp,50.6);assert.equal(s.charge,1);
+  const copy=R.restore(R.snapshot(s));assert.equal(copy.traitCd,.3);copy.shotCd=100;
+  for(let i=0;i<10;i++)R.step(copy,1/30);
+  R.impact(copy,directBall('leech'),boss(copy));assert.ok(Math.abs(copy.hp-51.55)<1e-9);assert.equal(copy.charge,2);
+  copy.traitCd=0;copy.hp=copy.maxHp-.1;copy.charge=99.8;R.impact(copy,directBall('frost'),boss(copy));
+  assert.equal(copy.hp,copy.maxHp);assert.equal(copy.charge,100);
+});
+
+test('new pulses apply their advertised lightning or poison and self-healing values',()=>{
+  for(const id of ['storm','briar']){
+    const s=trial(id),e=boss(s),before=e.hp;s.hp=50;s.charge=100;s.bullets=[{x:480,y:400}];
+    assert.ok(R.pulse(s));assert.deepEqual(s.bullets,[]);assert.equal(s.charge,0);
+    assert.equal(e.hp,before-(id==='storm'?90:25));assert.equal(e.y,232-(id==='storm'?45:35));
+    assert.equal(e.slow,id==='storm'?1:0);assert.equal(s.hp,id==='storm'?50:68);
+    assert.equal(e.poison,id==='briar'?5:0);assert.equal(e.poisonD,id==='briar'?12:0);
+    assert.equal(s.fx.find(f=>f.type==='pulse').character,id);
+    if(id==='storm')assert.ok(s.fx.some(f=>f.type==='arc'&&f.core==='spark'));
+    s.hp=s.maxHp-1;s.charge=100;R.pulse(s);assert.equal(s.hp,id==='briar'?s.maxHp:s.maxHp-1);
+  }
+});
+
+test('briar ordinary and evolved poison hits preserve her longer pulse toxin without changing forge poison',()=>{
+  for(const type of ['thorn','plague'])for(const level of [1,2,3]){
+    const s=trial('briar'),e=boss(s);R.pulse(s);R.impact(s,directBall(type,{level}),e);
+    assert.equal(e.poison,5);assert.equal(e.poisonD,Math.max(12,4+level*4));
+    e.poison=5;e.poisonD=20;R.spawn(s,'guard',e.x+30,e.y);const target=s.enemies.at(-1);target.hp=100;
+    R.impact(s,directBall('plague'),target);assert.equal(e.poison,5);assert.equal(e.poisonD,20);
+  }
+  const s=trial('forge'),e=boss(s);e.poison=5;e.poisonD=20;R.impact(s,directBall('thorn'),e);
+  assert.equal(e.poison,4);assert.equal(e.poisonD,8);
+});
+
+test('trial meta uses known role records and finite positive seconds without changing legacy fields',()=>{
+  const old={credits:93,runs:7,wins:2,chapter2Wins:1,best:150,forge:3,trialWins:2.9,trialBest:100.75,trialCleared:99,trialTimes:{forge:120.5,storm:99.25,warden:0,briar:-2,unknown:2}},before=JSON.stringify(old);
+  const m=R.metaSafe(old);assert.equal(m.trialWins,2);assert.equal(m.trialBest,100.75);assert.equal(m.trialCleared,5);
+  assert.deepEqual(m.trialTimes,{forge:120.5,storm:99.25});assert.equal(m.credits,93);assert.equal(m.best,150);assert.equal(JSON.stringify(old),before);
+  for(const bad of [-1,0,NaN,Infinity,'12',null]){
+    const safe=R.metaSafe({trialWins:bad,trialBest:bad,trialCleared:bad,trialTimes:{storm:bad}});
+    assert.equal(safe.trialWins,0);assert.equal(safe.trialBest,0);assert.equal(safe.trialCleared,0);assert.deepEqual(safe.trialTimes,{});
+  }
+  assert.deepEqual(R.metaSafe({trialTimes:[]}).trialTimes,{});assert.deepEqual(R.metaSafe({trialTimes:'storm'}).trialTimes,{});
+});
+
+test('five-boss trial requires a chapter victory and starts with each role chapter-two equipment',()=>{
+  for(const meta of [{},{best:999,runs:50},{unlockedCharacters:['briar','warden']},{trialWins:2}])assert.equal(R.createTrial(meta,42,'storm'),null);
+  assert.ok(R.createTrial({chapter2Wins:1},42,'briar'));
+  assert.deepEqual(R.TRIAL_BOSSES,['maw','oracle','bell','reaper','queen']);
+  for(const id of Object.keys(R.CHARACTERS)){
+    const s=trial(id);assert.equal(s.trial,true);assert.equal(s.trialReward,false);assert.equal(s.character,id);assert.equal(s.level,10);
+    assert.equal(s.wave,1);assert.equal(s.chapter,1);assert.equal(s.encounter,'maw');assert.equal(s.hp,130);assert.equal(s.charge,100);
+    assert.deepEqual(s.loadout,R.CHARACTERS[id].chapter2Loadout.map(id=>({id,level:2})));
+    assert.equal(s.enemies.length,1);assert.equal(boss(s).hp,R.BOSSES.maw.hp);assert.equal(s.xp,0);
+    assert.equal(R.openEncounter(s),false);assert.equal(R.beginBoss(s,'queen'),false);
+  }
+});
+
+test('trial clears all five bosses in order with exactly four mandatory three-choice rewards',()=>{
+  const s=trial('storm');let drafts=0;
+  for(let i=0;i<5;i++){
+    assert.equal(s.wave,i+1);assert.equal(s.chapter,i<3?1:2);assert.equal(s.encounter,R.TRIAL_BOSSES[i]);
+    s.hp=50;s.charge=0;s.shotCd=100;R.step(s,1/30);const time=s.time;
+    clearTrialBoss(s);assert.deepEqual(s.bossesDefeated,R.TRIAL_BOSSES.slice(0,i+1));assert.equal(s.xp,0);
+    assert.deepEqual(s.enemies,[]);assert.deepEqual(s.balls,[]);assert.deepEqual(s.bullets,[]);assert.deepEqual(s.hazards,[]);
+    if(i===4){assert.equal(s.phase,'win');assert.equal(s.level,14);assert.equal(s.trialReward,false);assert.deepEqual(s.offers,[]);break;}
+    drafts++;assert.equal(s.phase,'draft');assert.equal(s.wave,i+1);assert.equal(s.trialReward,true);assert.equal(s.offers.length,3);
+    assert.equal(s.hp,70);assert.equal(s.charge,28);assert.equal(s.level,11+i);
+    const frozen=R.snapshot(s);R.step(s,1/30);assert.deepEqual(R.snapshot(s),frozen);assert.equal(s.time,time);
+    assert.equal(R.applyOffer(s,3),false);assert.equal(s.phase,'draft');assert.equal(R.beginBoss(s,R.TRIAL_BOSSES[i+1]),false);
+    assert.ok(R.applyOffer(s,0));assert.equal(s.trialReward,false);assert.equal(s.phase,'play');assert.equal(R.applyOffer(s,0),false);
+  }
+  assert.equal(drafts,4);assert.ok(Math.abs(s.time-5/30)<1e-9);assert.equal(R.nextChapter(s),false);
+});
+
+test('trial active and reward checkpoints roundtrip every stage without changing choices or RNG',()=>{
+  for(const character of Object.keys(R.CHARACTERS)){
+    let s=trial(character,77);
+    for(let i=0;i<5;i++){
+      for(let frame=0;frame<20;frame++)R.step(s,1/120);
+      const before=R.snapshot(s),copy=R.restore(before);assert.ok(copy,character+' stage '+i);assert.deepEqual(R.snapshot(copy),before);
+      for(let frame=0;frame<20;frame++){R.step(s,1/120);R.step(copy,1/120);}
+      assert.deepEqual(R.snapshot(copy),R.snapshot(s));
+      clearTrialBoss(s);clearTrialBoss(copy);assert.deepEqual(R.snapshot(copy),R.snapshot(s));
+      if(i===4){assert.equal(R.restore(R.snapshot(s)),null);break;}
+      const pending=R.snapshot(s),resumed=R.restore(pending);assert.ok(resumed);assert.deepEqual(R.snapshot(resumed),pending);
+      assert.ok(R.applyOffer(s,1));assert.ok(R.applyOffer(resumed,1));assert.deepEqual(R.snapshot(resumed),R.snapshot(s));s=resumed;
+    }
+  }
+});
+
+test('trial rerolls preserve the mandatory reward and resume at the next boss only after selection',()=>{
+  const s=trial();clearTrialBoss(s);const rolls=s.rerolls;assert.ok(R.reroll(s));assert.equal(s.rerolls,rolls-1);assert.equal(s.phase,'draft');assert.equal(s.wave,1);
+  const copy=R.restore(R.snapshot(s));assert.ok(copy);assert.equal(copy.offers.length,3);assert.ok(R.applyOffer(copy,2));assert.equal(copy.encounter,'oracle');
+  copy.phase='pause';assert.equal(R.restore(R.snapshot(copy)).phase,'play');
+});
+
+test('trial save rejects skipped bosses, mismatched chapter, terminal state, and malformed pending choices',()=>{
+  const original=R.snapshot(trial());
+  const reject=change=>{const raw=structuredClone(original);change(raw);assert.equal(R.restore(raw),null);};
+  for(const value of [1,'true',null])reject(s=>s.trial=value);
+  reject(s=>s.wave=2);reject(s=>s.wave=1.5);reject(s=>s.chapter=2);reject(s=>s.encounter='queen');
+  reject(s=>s.bossesDefeated=['maw']);reject(s=>s.enemies=[]);reject(s=>s.enemies.push({...s.enemies[0],id:99}));
+  reject(s=>s.enemies[0].dead=true);reject(s=>s.enemies[0].bossId='oracle');reject(s=>s.paid=true);
+  reject(s=>s.trialReward=true);reject(s=>delete s.trialReward);reject(s=>s.phase='shop');reject(s=>s.level=11);reject(s=>s.xp=9);
+  for(const phase of ['win','lose'])reject(s=>{s.phase=phase;s.paid=true;s.bossesDefeated=['maw','oracle','bell'];});
+  const s=trial();clearTrialBoss(s);const draft=R.snapshot(s);
+  for(const change of [s=>s.offers=[],s=>s.offers.pop(),s=>s.offers[0]={kind:'unknown',id:'bad'},s=>s.offers[0]={kind:'ball',id:'plague'},s=>s.offers[1]=s.offers[0],s=>s.trialReward=false,s=>s.bossesDefeated=[],s=>s.encounter='maw',s=>s.balls=[{x:480,y:200}]]){
+    const raw=structuredClone(draft);change(raw);assert.equal(R.restore(raw),null);
+  }
+  const normal=R.snapshot(R.create({},42));normal.trialReward=true;assert.equal(R.restore(normal),null);
+});
+
+test('trial summons keep their boss rules but cannot create ordinary waves or XP upgrades',()=>{
+  const s=trial();s.shotCd=999;s.waveTime=999;s.xp=0;s.nextSpawn=-1;
+  for(let i=0;i<120;i++)R.step(s,1/120);assert.equal(s.wave,1);assert.equal(s.enemies.length,1);assert.equal(s.phase,'play');
+  clearTrialBoss(s);R.applyOffer(s,0);const e=boss(s);e.summon=0;s.shotCd=999;R.step(s,1/120);
+  assert.equal(s.enemies.filter(e=>e.kind==='seer').length,2);assert.ok(R.restore(R.snapshot(s)));
+  for(const minion of s.enemies.filter(e=>e.kind!=='boss'))R.hit(s,minion,999,'ember');
+  assert.equal(s.xp,0);assert.equal(s.phase,'play');assert.equal(s.bossesDefeated.length,1);
+  while(s.wave<5){clearTrialBoss(s);R.applyOffer(s,0);}
+  boss(s).summon=0;R.step(s,1/120);assert.equal(s.enemies.filter(e=>e.kind==='icehound').length,2);assert.ok(R.restore(R.snapshot(s)));
+});
+
+test('boss kills through direct, split, lightning, splash, poison and pulse stop before the next stage',()=>{
+  for(const method of ['direct','split','chain','splash','poison','pulse']){
+    const s=trial('storm'),e=boss(s);e.hp=1;s.shotCd=100;s.charge=100;
+    if(method==='direct'||method==='split'){
+      R.ball(s,'echo',2,e.x,e.y,0,0,50,method==='split'?1:0);R.step(s,1/120);
+    }else if(method==='chain'||method==='splash'){
+      R.spawn(s,'guard',e.x+60,e.y);const target=s.enemies.at(-1);target.hp=100;
+      R.impact(s,directBall(method==='chain'?'tempest':'steam',{x:target.x,y:target.y}),target);
+    }else if(method==='poison'){e.poison=1;e.poisonD=1000;R.step(s,1/120);}
+    else R.pulse(s);
+    assert.equal(s.phase,'draft',method);assert.equal(s.wave,1);assert.equal(s.offers.length,3);assert.deepEqual(s.bossesDefeated,['maw']);
+    assert.equal(s.balls.length,0,method+' must not spawn children after clearing');assert.equal(s.enemies.length,0);
+    const rng=s.rng;R.step(s,1/30);assert.equal(s.rng,rng);assert.equal(s.bossesDefeated.length,1);
+  }
+});
+
+test('lethal breach wins precedence over later boss damage-over-time in the same frame',()=>{
+  for(const trialMode of [false,true]){
+    const s=trialMode?trial():fresh();if(!trialMode)R.beginBoss(s,'bell');const e=boss(s);e.hp=.01;e.burn=1;e.burnD=100;
+    R.spawn(s,'guard',480,R.FLOOR);s.enemies.unshift(s.enemies.pop());s.hp=1;s.shotCd=100;
+    R.step(s,1/120);assert.equal(s.phase,'lose');assert.equal(s.hp,0);assert.equal(e.hp,.01);assert.deepEqual(s.bossesDefeated,[]);
+    R.hit(s,e,99999,'ember');assert.equal(s.phase,'lose');assert.ok(!s.events.includes('win'));
+  }
+});
+
+test('trial settlement pays independently, keeps partial progress, and cannot pay twice',()=>{
+  const base=R.metaSafe({credits:19,runs:17,wins:4,chapter2Wins:2,best:95,forge:2,ward:1,archive:3});
+  for(const cleared of [0,1,2,3,4,5]){
+    const s=trial();for(let i=0;i<cleared;i++){clearTrialBoss(s);if(i<4)R.applyOffer(s,0);}
+    s.time=205.5;s.coins=9999;s.kills=500;if(cleared<5)s.phase='lose';
+    const m=R.settle(s,base);assert.equal(s.earned,cleared*25+(cleared===5?100:0));assert.equal(m.credits,base.credits+s.earned);
+    for(const key of ['runs','wins','chapter2Wins','best','forge','ward','archive'])assert.equal(m[key],base[key]);
+    assert.equal(m.trialCleared,cleared);assert.equal(m.trialWins,cleared===5?1:0);assert.equal(m.trialBest,cleared===5?205.5:0);
+    assert.deepEqual(m.trialTimes,cleared===5?{forge:205.5}:{});assert.deepEqual(R.settle(s,m),m);assert.equal(R.nextChapter(s),false);
+  }
+  const active=trial();assert.deepEqual(R.settle(active,base),base);assert.equal(active.paid,false);
+});
+
+test('trial fastest records update independently per character only on complete positive-time victories',()=>{
+  const complete=(id,time)=>{const s=trial(id);s.phase='win';s.bossesDefeated=R.TRIAL_BOSSES.slice();s.wave=5;s.chapter=2;s.time=time;return s;};
+  let m=R.metaSafe({wins:1});
+  for(const [id,time] of [['storm',200.5],['forge',180.25],['storm',220],['storm',190.75],['briar',250]])m=R.settle(complete(id,time),m);
+  assert.equal(m.trialWins,5);assert.equal(m.trialBest,180.25);assert.deepEqual(m.trialTimes,{forge:180.25,storm:190.75,briar:250});
+  for(const bad of [0,-1,NaN,Infinity])m=R.settle(complete('warden',bad),m);
+  assert.equal(m.trialBest,180.25);assert.equal(m.trialTimes.warden,undefined);
+  const lost=complete('storm',1);lost.phase='lose';R.settle(lost,m);assert.equal(m.trialTimes.storm,190.75);
+  const forged=trial();forged.phase='win';const safe=R.settle(forged,m);assert.equal(safe.trialWins,m.trialWins);assert.equal(forged.earned,0);
+});
+
+test('new role chapter continuation preserves its build and old saves gain only a zero trait cooldown',()=>{
+  for(const id of ['storm','briar']){
+    const s=R.create({wins:1},42,1,id);s.enemies=[];s.wave=9;s.loadout=[{id:id==='storm'?'tempest':'plague',level:2}];
+    R.beginBoss(s,'bell');R.hit(s,boss(s),99999,'ember');R.settle(s,{wins:1});const resumed=R.restore(R.snapshot(s));
+    assert.ok(resumed);assert.ok(R.nextChapter(resumed));assert.equal(resumed.character,id);assert.deepEqual(resumed.loadout,s.loadout);
+  }
+  const old=R.snapshot(R.create({},42));delete old.traitCd;delete old.character;const copy=R.restore(old);
+  assert.equal(copy.character,'forge');assert.equal(copy.traitCd,0);assert.deepEqual(copy.loadout,old.loadout);assert.equal(copy.rng,old.rng);
 });
